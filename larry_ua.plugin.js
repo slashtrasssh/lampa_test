@@ -960,6 +960,7 @@ var H0 = [
   function originOf(u) { return String(u).replace(/^(https?:\/\/[^\/]+).*/, '$1'); }
   // Пріоритет: поле в налаштуваннях -> параметри URL плагіну -> Cloudflare Worker за замовчуванням.
   function proxify(url) {
+    if (/^https?:\/\/([\w.-]+\.)?tortuga\.(tw|wtf)\//i.test(url)) return 'https://lampa-proxy.trashslashtrash.workers.dev/?url=' + encodeURIComponent(url);
     var p = String(store('proxy', '') || '').trim();
     var base = p || scriptParam('proxy') || 'https://lampa-proxy.trashslashtrash.workers.dev';
     if (!base) return null;
