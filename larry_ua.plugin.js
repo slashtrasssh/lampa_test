@@ -1,5 +1,5 @@
 /*
- * larry_ua — плагін джерел перегляду для Lampa, v0.4.5
+ * larry_ua — плагін джерел перегляду для Lampa, v0.4.6
  * Збірка: uas.crypto.js + uaserials.source.js + uaflix.source.js + zetvideo.extractor.js + ashdi.extractor.js + larry_ui.js (інтерфейс, реєстр джерел).
  * Джерела: UAserials, UAflix (плеєри: ZetVideo, Ashdi, Tortuga).
  * Підключення: Налаштування -> Розширення -> додати плагін за URL цього файлу (це єдиний файл, який потрібен Lampa).
@@ -926,7 +926,7 @@ var H0 = [
 /* ====================== larry_ua: мережа, джерела, інтерфейс ====================== */
 (function () {
   'use strict';
-  var PLUGIN = 'larry_ua', VERSION = '0.4.5';
+  var PLUGIN = 'larry_ua', VERSION = '0.4.6';
   if (window.larry_ua_plugin_loaded) return;
   window.larry_ua_plugin_loaded = true;
   console.log('[' + PLUGIN + '] v' + VERSION + ' завантажено');
