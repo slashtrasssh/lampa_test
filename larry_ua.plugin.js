@@ -1,5 +1,5 @@
 /*
- * larry_ua — плагін джерел перегляду для Lampa, v0.4.9
+ * larry_ua — плагін джерел перегляду для Lampa, v0.4.10
  * Збірка: uas.crypto.js + uaserials.source.js + uaflix.source.js + zetvideo.extractor.js + ashdi.extractor.js + larry_ui.js (інтерфейс, реєстр джерел).
  * Джерела: UAserials, UAflix (плеєри: ZetVideo, Ashdi, Tortuga).
  * Підключення: Налаштування -> Розширення -> додати плагін за URL цього файлу (це єдиний файл, який потрібен Lampa).
@@ -433,9 +433,9 @@ var H0 = [
     html = String(html || '');
 
     function readField(name, minLength) {
-      var re = new RegExp('\\\\b' + name + '\\\\s*:\\\\s*["\\\\']([A-Za-z0-9+/=_-]{' + (minLength || 1) + ',})["\\\\']', 'i');
+      var re = new RegExp("\\b" + name + "\\s*:\\s*([\"'])([A-Za-z0-9+/=_-]{" + (minLength || 1) + ",})\\1", 'i');
       var m = re.exec(html);
-      return m ? m[1] : '';
+      return m ? m[2] : '';
     }
 
     // Спершу шукаємо довге file-поле (формат серіалів /embed/),
@@ -902,7 +902,7 @@ var H0 = [
 /* ====================== larry_ua: мережа, джерела, інтерфейс ====================== */
 (function () {
   'use strict';
-  var PLUGIN = 'larry_ua', VERSION = '0.4.9';
+  var PLUGIN = 'larry_ua', VERSION = '0.4.10';
   if (window.larry_ua_plugin_loaded) return;
   window.larry_ua_plugin_loaded = true;
   console.log('[' + PLUGIN + '] v' + VERSION + ' завантажено');
@@ -1072,16 +1072,16 @@ var H0 = [
             data = U.resolveTortuga(tab.url, h);
           } catch (e) {
             var playerHtml = String(h || '');
-            var titleMatch = /<title[^>]*>([\\s\\S]*?)<\\/title>/i.exec(playerHtml);
+            var titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(playerHtml);
             debug.tortuga = {
               playerHost: hostOf(tab.url),
-              playerPath: String(tab.url).replace(/^https?:\\/\\/[^/]+/i, '').split('?')[0],
+              playerPath: String(tab.url).replace(/^https?:\/\/[^/]+/i, '').split('?')[0],
               htmlLength: playerHtml.length,
               pageTitle: titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').trim().slice(0, 100) : '',
               hasTortugaCore: /TortugaCore/i.test(playerHtml),
-              hasFileField: /\\bfile\\s*:/i.test(playerHtml),
-              hasEncodedFile: /\\bfile\\s*:\\s*["'][A-Za-z0-9+/=]{20,}["']/i.test(playerHtml),
-              hasFbuField: /\\bfbu\\s*:/i.test(playerHtml),
+              hasFileField: /\bfile\s*:/i.test(playerHtml),
+              hasEncodedFile: /\bfile\s*:\s*["'][A-Za-z0-9+/=]{20,}["']/i.test(playerHtml),
+              hasFbuField: /\bfbu\s*:/i.test(playerHtml),
               serverHint: /nginx|403 Forbidden|Access denied|Cloudflare|Just a moment/i.test(playerHtml)
                 ? (/(nginx|403 Forbidden|Access denied|Cloudflare|Just a moment)/i.exec(playerHtml) || [])[0] : ''
             };
