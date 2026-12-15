@@ -424,14 +424,14 @@ var H0 = [
 
     function parseFields(block) {
       var fields = {}, m;
-      var re = /(?:["']?(file|fbu|subtitle|poster|st)["']?)\\s*:\\s*(["'])([\\s\\S]*?)\\2/g;
+      var re = /(?:["']?(file|fbu|subtitle|poster|st)["']?)\s*:\s*(["'])([\s\S]*?)\2/g;
 
       while ((m = re.exec(block))) {
         var key = m[1];
         var value = m[3]
-          .replace(/\\\\(["'\\\\])/g, '$1')
-          .replace(/\\\\n/g, '\\n')
-          .replace(/\\\\r/g, '\\r');
+          .replace(/\\(["'\\])/g, '$1')
+          .replace(/\\n/g, '\n')
+          .replace(/\\r/g, '\r');
 
         fields[key] = (key === 'file' || key === 'fbu' || key === 'subtitle' || key === 'poster')
           ? tdec(value, true)
@@ -441,8 +441,6 @@ var H0 = [
       return fields.file ? fields : null;
     }
 
-    // Спочатку шукаємо конфігурацію біля всіх згадок TortugaCore,
-    // а не лише біля першої: на сторінці може бути ще й код самого класу.
     var marks = /TortugaCore/gi, match;
     while ((match = marks.exec(html))) {
       var brace = html.indexOf('{', marks.lastIndex);
@@ -454,7 +452,7 @@ var H0 = [
 
         if (quote) {
           if (escaped) escaped = false;
-          else if (ch === '\\\\') escaped = true;
+          else if (ch === '\\') escaped = true;
           else if (ch === quote) quote = '';
           continue;
         }
@@ -480,8 +478,6 @@ var H0 = [
       }
     }
 
-    // Новий формат може містити file/fbu без текстового маркера TortugaCore.
-    // Резервний пошук полів повторює спосіб, який використовує актуальний екстрактор.
     return parseFields(html);
   }
 
@@ -1016,7 +1012,7 @@ var H0 = [
           if (m === 'silent' && !(a && a.status)) blocked[hk] = true;
           var errorText = names[m] + ': ' + (a && a.status ? 'HTTP ' + a.status : 'немає відповіді (CORS або мережа)');
           if (m === 'proxy' && a && typeof a.responseText === 'string' && a.responseText) {
-            errorText += ' — ' + a.responseText.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 140);
+            errorText += ' — ' + a.responseText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
           }
           errors.push(errorText);
           if (i + 1 < methods.length) attempt(i + 1);
