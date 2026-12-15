@@ -870,7 +870,7 @@ var H0 = [
   function proxify(url) {
     var p = String(store('proxy', '') || '').trim();
     if (p) return p.indexOf('{url}') > -1 ? p.replace('{url}', encodeURIComponent(url)) : p + encodeURIComponent(url);
-    var base = scriptParam('proxy');
+    var base = scriptParam('proxy') || 'https://lampa-proxy.trashslashtrash.workers.dev';
     if (!base) return null;
     var key = scriptParam('key'), b = base.replace(/\/+$/, ''), sep = /^https?:\/\/[^\/]+$/.test(b) ? '/?' : '?';
     return b + sep + (key ? 'key=' + encodeURIComponent(key) + '&' : '') + 'url=' + encodeURIComponent(url);
