@@ -403,22 +403,62 @@ var H0 = [
     return text ? String(text).replace(SIGNED_G, function (m, h) { return fbu[h] || m; }) : text;
   }
 
- if (end < 0) return null;
 
-  var blk = html.slice(brace, end), f = {}, m;
-  var re = /(?:["']?(\w+)["']?)\s*:\s*(["'])([\s\S]*?)\2/g;
+  function parseTortugaConfig(html) {
+    html = String(html || '');
+    var marks = ['new TortugaCore', 'TortugaCore'], start = -1, brace = -1;
 
-  while ((m = re.exec(blk))) {
-    var value = m[3]
-      .replace(/\\([\\"'`])/g, '$1')
-      .replace(/\\n/g, '\n')
-      .replace(/\\r/g, '\r');
+    for (var z = 0; z < marks.length && brace < 0; z++) {
+      start = html.indexOf(marks[z]);
+      if (start < 0) continue;
+      brace = html.indexOf('{', start);
+    }
 
-    f[m[1]] = tdec(value);
+    if (brace < 0) return null;
+
+    var depth = 0, quote = '', escaped = false, finish = -1;
+
+    for (var i = brace; i < html.length; i++) {
+      var ch = html.charAt(i);
+
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) quote = '';
+        continue;
+      }
+
+      if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+        continue;
+      }
+
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          finish = i + 1;
+          break;
+        }
+      }
+    }
+
+    if (finish < 0) return null;
+
+    var blk = html.slice(brace, finish), f = {}, m;
+    var re = /(?:["']?(\\w+)["']?)\\s*:\\s*(["'])([\\s\\S]*?)\\2/g;
+
+    while ((m = re.exec(blk))) {
+      var value = m[3]
+        .replace(/\\\\([\\\"'`])/g, '$1')
+        .replace(/\\\\n/g, '\n')
+        .replace(/\\\\r/g, '\r');
+
+      f[m[1]] = tdec(value);
+    }
+
+    return f.file ? f : null;
   }
-
-  return f.file ? f : null;
-}
 
   // "[Українські]https://…vtt,[English]https://…" -> [{label,url}]
   function parseSubs(str) {
