@@ -1,5 +1,5 @@
 /*
- * larry_ua — плагін джерел перегляду для Lampa, v0.4.12
+ * larry_ua — плагін джерел перегляду для Lampa, v0.4.13
  * Збірка: uas.crypto.js + uaserials.source.js + uaflix.source.js + zetvideo.extractor.js + ashdi.extractor.js + larry_ui.js (інтерфейс, реєстр джерел).
  * Джерела: UAserials, UAflix (плеєри: ZetVideo, Ashdi, Tortuga).
  * Підключення: Налаштування -> Розширення -> додати плагін за URL цього файлу (це єдиний файл, який потрібен Lampa).
@@ -921,7 +921,7 @@ var H0 = [
 /* ====================== larry_ua: мережа, джерела, інтерфейс ====================== */
 (function () {
   'use strict';
-  var PLUGIN = 'larry_ua', VERSION = '0.4.12';
+  var PLUGIN = 'larry_ua', VERSION = '0.4.13';
   if (window.larry_ua_plugin_loaded) return;
   window.larry_ua_plugin_loaded = true;
   console.log('[' + PLUGIN + '] v' + VERSION + ' завантажено');
@@ -1528,14 +1528,17 @@ var H0 = [
   function Component(object) {
     var self = this;
     var movie = object.movie || object.card || {};
-    var isTv = !!(movie.number_of_seasons || (movie.seasons && movie.seasons.length) || object.method === 'tv' || movie.method === 'tv' || movie.first_air_date || (movie.name && !movie.title));
+    var isTv = !!(movie.media_type === 'tv' || object.media_type === 'tv' || movie.type === 'tv' || object.type === 'tv' || movie.number_of_seasons || (movie.seasons && movie.seasons.length) || object.method === 'tv' || movie.method === 'tv' || movie.first_air_date || (movie.name && !movie.title));
     var scroll = new Lampa.Scroll({ mask: true, over: true });
     var filter = new Lampa.Filter(object);
     var files = Lampa.Explorer ? new Lampa.Explorer(object) : new Lampa.Files(object);
     var state = { source: '', data: null, season: 0, voice: '', voices: [], focus: null, tmdb: {}, initialized: false, token: 0, dead: false };
     var tmdbCache = {};
 
-    state.source = sourceById(store('source', '')).id;
+    // Окремий вибір джерела для фільмів і серіалів; старе спільне значення `source` більше не змішує типи.
+    var sourceKey = isTv ? 'source_tv' : 'source_movie';
+    var defaultSource = isTv ? 'uaserials' : 'uaflix';
+    state.source = sourceById(store(sourceKey, defaultSource) || defaultSource).id;
 
     function title() { return movie.title || movie.name || ''; }
     function original() { return movie.original_title || movie.original_name || title(); }
@@ -1785,7 +1788,7 @@ var H0 = [
     }
 
     function load() {
-     var token = ++state.token, src = sourceById(isTv ? state.source : 'uaflix'), manual = object.clarification && object.search ? String(object.search) : '';
+     var token = ++state.token, src = sourceById(state.source), manual = object.clarification && object.search ? String(object.search) : '';
       loader(true); clear(); state.data = null;
       src.search(movie, manual, { tv: isTv }).then(function (list) {
         if (token !== state.token) return;
@@ -1818,7 +1821,7 @@ var H0 = [
         if (type === 'sort') {
           var id = a && (a.source || a.id);
           if (id && id !== state.source) {
-            state.source = id; save('source', id);
+            state.source = id; save(sourceKey, id);
             filter.chosen('sort', [sourceById(id).name]);
             load();
           }
