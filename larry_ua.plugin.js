@@ -1,5 +1,5 @@
 /*
- * larry_ua — плагін джерел перегляду для Lampa, v0.4.8
+ * larry_ua — плагін джерел перегляду для Lampa, v0.4.9
  * Збірка: uas.crypto.js + uaserials.source.js + uaflix.source.js + zetvideo.extractor.js + ashdi.extractor.js + larry_ui.js (інтерфейс, реєстр джерел).
  * Джерела: UAserials, UAflix (плеєри: ZetVideo, Ashdi, Tortuga).
  * Підключення: Налаштування -> Розширення -> додати плагін за URL цього файлу (це єдиний файл, який потрібен Lampa).
@@ -381,26 +381,36 @@ var H0 = [
     s = String(s || '').trim();
     if (!s || /^https?:\/\//i.test(s) || /^[\[{]/.test(s)) return s;
     if (!force && !/==$/.test(s)) return s;
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return s;
+    if (!/^[A-Za-z0-9+/_=-]+$/.test(s)) return s;
 
-    var raw;
-    try {
-      raw = atob(/==$/.test(s) ? s.slice(0, -2) : s);
-    } catch (e) {
-      try { raw = atob(s); } catch (e2) { return s; }
+    // Актуальний Tortuga спочатку декодує повний Base64,
+    // а якщо не вийшло — повторює без службового суфікса "==".
+    var candidates = [s];
+    if (/==$/.test(s)) candidates.push(s.slice(0, -2));
+
+    for (var c = 0; c < candidates.length; c++) {
+      var raw;
+      try {
+        raw = atob(candidates[c].replace(/-/g, '+').replace(/_/g, '/'));
+      } catch (e) {
+        continue;
+      }
+      if (!raw || raw.length < 2) continue;
+
+      var k = raw.charCodeAt(0), o = '';
+      for (var i = 1; i < raw.length; i++) {
+        o += String.fromCharCode(raw.charCodeAt(i) ^ ((k + 7 * (i - 1) + 13) % 256));
+      }
+
+      try {
+        var decoded = decodeURIComponent(escape(o));
+        if (decoded) return decoded;
+      } catch (e) {
+        if (o) return o;
+      }
     }
 
-    if (!raw || raw.length < 2) return s;
-    var k = raw.charCodeAt(0), o = '';
-    for (var i = 1; i < raw.length; i++) {
-      o += String.fromCharCode(raw.charCodeAt(i) ^ ((k + 7 * (i - 1) + 13) % 256));
-    }
-    try {
-      var decoded = decodeURIComponent(escape(o));
-      return decoded || s;
-    } catch (e) {
-      return o || s;
-    }
+    return s;
   }
 
   // Підписані `/t/<token>/<hash>/…` CDN звіряє з IP і часом. Поле `fbu` мапить hash -> канонічний `/hls/…` (відкритий).
@@ -422,63 +432,29 @@ var H0 = [
   function parseTortugaConfig(html) {
     html = String(html || '');
 
-    function parseFields(block) {
-      var fields = {}, m;
-      var re = /(?:["']?(file|fbu|subtitle|poster|st)["']?)\s*:\s*(["'])([\s\S]*?)\2/g;
-
-      while ((m = re.exec(block))) {
-        var key = m[1];
-        var value = m[3]
-          .replace(/\\(["'\\])/g, '$1')
-          .replace(/\\n/g, '\n')
-          .replace(/\\r/g, '\r');
-
-        fields[key] = (key === 'file' || key === 'fbu' || key === 'subtitle' || key === 'poster')
-          ? tdec(value, true)
-          : tdec(value);
-      }
-
-      return fields.file ? fields : null;
+    function readField(name, minLength) {
+      var re = new RegExp('\\\\b' + name + '\\\\s*:\\\\s*["\\\\']([A-Za-z0-9+/=_-]{' + (minLength || 1) + ',})["\\\\']', 'i');
+      var m = re.exec(html);
+      return m ? m[1] : '';
     }
 
-    var marks = /TortugaCore/gi, match;
-    while ((match = marks.exec(html))) {
-      var brace = html.indexOf('{', marks.lastIndex);
-      if (brace < 0) continue;
+    // Спершу шукаємо довге file-поле (формат серіалів /embed/),
+    // потім — коротке (фільми /vod/), як у поточному екстракторі Tortuga.
+    var rawFile = readField('file', 20) || readField('file', 1);
+    if (!rawFile) return null;
 
-      var depth = 0, quote = '', escaped = false, finish = -1;
-      for (var i = brace; i < html.length; i++) {
-        var ch = html.charAt(i);
+    var rawFbu = readField('fbu', 1);
+    var rawSubtitle = readField('subtitle', 1);
+    var rawPoster = readField('poster', 1);
+    var rawSt = readField('st', 1);
 
-        if (quote) {
-          if (escaped) escaped = false;
-          else if (ch === '\\') escaped = true;
-          else if (ch === quote) quote = '';
-          continue;
-        }
-
-        if (ch === '"' || ch === "'") {
-          quote = ch;
-          continue;
-        }
-
-        if (ch === '{') depth++;
-        else if (ch === '}') {
-          depth--;
-          if (depth === 0) {
-            finish = i + 1;
-            break;
-          }
-        }
-      }
-
-      if (finish > 0) {
-        var found = parseFields(html.slice(brace, finish));
-        if (found) return found;
-      }
-    }
-
-    return parseFields(html);
+    return {
+      file: tdec(rawFile, true),
+      fbu: rawFbu ? tdec(rawFbu, true) : '',
+      subtitle: rawSubtitle ? tdec(rawSubtitle, true) : '',
+      poster: rawPoster ? tdec(rawPoster, true) : '',
+      st: rawSt ? tdec(rawSt, true) : ''
+    };
   }
 
   // "[Українські]https://…vtt,[English]https://…" -> [{label,url}]
@@ -926,7 +902,7 @@ var H0 = [
 /* ====================== larry_ua: мережа, джерела, інтерфейс ====================== */
 (function () {
   'use strict';
-  var PLUGIN = 'larry_ua', VERSION = '0.4.8';
+  var PLUGIN = 'larry_ua', VERSION = '0.4.9';
   if (window.larry_ua_plugin_loaded) return;
   window.larry_ua_plugin_loaded = true;
   console.log('[' + PLUGIN + '] v' + VERSION + ' завантажено');
@@ -1091,7 +1067,26 @@ var H0 = [
         var hit = cache[tab.url];
         if (hit && hit.exp > Date.now() + 60000) return hit.data;
         return request(tab.url, U.TORTUGA_REFERER).then(function (h) {
-          var data = U.resolveTortuga(tab.url, h);
+          var data;
+          try {
+            data = U.resolveTortuga(tab.url, h);
+          } catch (e) {
+            var playerHtml = String(h || '');
+            var titleMatch = /<title[^>]*>([\\s\\S]*?)<\\/title>/i.exec(playerHtml);
+            debug.tortuga = {
+              playerHost: hostOf(tab.url),
+              playerPath: String(tab.url).replace(/^https?:\\/\\/[^/]+/i, '').split('?')[0],
+              htmlLength: playerHtml.length,
+              pageTitle: titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').trim().slice(0, 100) : '',
+              hasTortugaCore: /TortugaCore/i.test(playerHtml),
+              hasFileField: /\\bfile\\s*:/i.test(playerHtml),
+              hasEncodedFile: /\\bfile\\s*:\\s*["'][A-Za-z0-9+/=]{20,}["']/i.test(playerHtml),
+              hasFbuField: /\\bfbu\\s*:/i.test(playerHtml),
+              serverHint: /nginx|403 Forbidden|Access denied|Cloudflare|Just a moment/i.test(playerHtml)
+                ? (/(nginx|403 Forbidden|Access denied|Cloudflare|Just a moment)/i.exec(playerHtml) || [])[0] : ''
+            };
+            throw e;
+          }
           // відкриті /hls/ URL не протухають; підписані діють до data.expires
           cache[tab.url] = { exp: data.signed && data.expires ? data.expires : Date.now() + 6 * 3600 * 1000, data: data };
           return data;
