@@ -377,15 +377,30 @@ var H0 = [
   
   /* ---------- шар 2: поля TortugaCore ---------- */
   // значення з суфіксом «==»: base64, перший байт = ключ, XOR із (k + 7*j + 13) mod 256
-  function tdec(s) {
-    if (!/==$/.test(s)) return s;
-    var raw = atob(s.slice(0, -2));
-    if (!raw.length) return s;
+  function tdec(s, force) {
+    s = String(s || '').trim();
+    if (!s || /^https?:\/\//i.test(s) || /^[\[{]/.test(s)) return s;
+    if (!force && !/==$/.test(s)) return s;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return s;
+
+    var raw;
+    try {
+      raw = atob(/==$/.test(s) ? s.slice(0, -2) : s);
+    } catch (e) {
+      try { raw = atob(s); } catch (e2) { return s; }
+    }
+
+    if (!raw || raw.length < 2) return s;
     var k = raw.charCodeAt(0), o = '';
     for (var i = 1; i < raw.length; i++) {
       o += String.fromCharCode(raw.charCodeAt(i) ^ ((k + 7 * (i - 1) + 13) % 256));
     }
-    try { return decodeURIComponent(escape(o)); } catch (e) { return o; }
+    try {
+      var decoded = decodeURIComponent(escape(o));
+      return decoded || s;
+    } catch (e) {
+      return o || s;
+    }
   }
 
   // Підписані `/t/<token>/<hash>/…` CDN звіряє з IP і часом. Поле `fbu` мапить hash -> канонічний `/hls/…` (відкритий).
@@ -406,58 +421,68 @@ var H0 = [
 
   function parseTortugaConfig(html) {
     html = String(html || '');
-    var marks = ['new TortugaCore', 'TortugaCore'], start = -1, brace = -1;
 
-    for (var z = 0; z < marks.length && brace < 0; z++) {
-      start = html.indexOf(marks[z]);
-      if (start < 0) continue;
-      brace = html.indexOf('{', start);
+    function parseFields(block) {
+      var fields = {}, m;
+      var re = /(?:["']?(file|fbu|subtitle|poster|st)["']?)\\s*:\\s*(["'])([\\s\\S]*?)\\2/g;
+
+      while ((m = re.exec(block))) {
+        var key = m[1];
+        var value = m[3]
+          .replace(/\\\\(["'\\\\])/g, '$1')
+          .replace(/\\\\n/g, '\\n')
+          .replace(/\\\\r/g, '\\r');
+
+        fields[key] = (key === 'file' || key === 'fbu' || key === 'subtitle' || key === 'poster')
+          ? tdec(value, true)
+          : tdec(value);
+      }
+
+      return fields.file ? fields : null;
     }
 
-    if (brace < 0) return null;
+    // Спочатку шукаємо конфігурацію біля всіх згадок TortugaCore,
+    // а не лише біля першої: на сторінці може бути ще й код самого класу.
+    var marks = /TortugaCore/gi, match;
+    while ((match = marks.exec(html))) {
+      var brace = html.indexOf('{', marks.lastIndex);
+      if (brace < 0) continue;
 
-    var depth = 0, quote = '', escaped = false, finish = -1;
+      var depth = 0, quote = '', escaped = false, finish = -1;
+      for (var i = brace; i < html.length; i++) {
+        var ch = html.charAt(i);
 
-    for (var i = brace; i < html.length; i++) {
-      var ch = html.charAt(i);
+        if (quote) {
+          if (escaped) escaped = false;
+          else if (ch === '\\\\') escaped = true;
+          else if (ch === quote) quote = '';
+          continue;
+        }
 
-      if (quote) {
-        if (escaped) escaped = false;
-        else if (ch === '\\') escaped = true;
-        else if (ch === quote) quote = '';
-        continue;
-      }
+        if (ch === '"' || ch === "'") {
+          quote = ch;
+          continue;
+        }
 
-      if (ch === '"' || ch === "'" || ch === '`') {
-        quote = ch;
-        continue;
-      }
-
-      if (ch === '{') depth++;
-      else if (ch === '}') {
-        depth--;
-        if (depth === 0) {
-          finish = i + 1;
-          break;
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            finish = i + 1;
+            break;
+          }
         }
       }
+
+      if (finish > 0) {
+        var found = parseFields(html.slice(brace, finish));
+        if (found) return found;
+      }
     }
 
-    if (finish < 0) return null;
-
-    var blk = html.slice(brace, finish), f = {}, m;
-    var re = /(?:["']?(\\w+)["']?)\\s*:\\s*(["'])([\\s\\S]*?)\\2/g;
-
-    while ((m = re.exec(blk))) {
-      var value = m[3]
-        .replace(/\\\\([\\\"'`])/g, '$1')
-        .replace(/\\\\n/g, '\n')
-        .replace(/\\\\r/g, '\r');
-
-      f[m[1]] = tdec(value);
-    }
-
-    return f.file ? f : null;
+    // Новий формат може містити file/fbu без текстового маркера TortugaCore.
+    // Резервний пошук полів повторює спосіб, який використовує актуальний екстрактор.
+    return parseFields(html);
   }
 
   // "[Українські]https://…vtt,[English]https://…" -> [{label,url}]
@@ -989,7 +1014,11 @@ var H0 = [
         var ok = function (t) { resolve(typeof t === 'string' ? t : JSON.stringify(t)); };
         var fail = function (a) {
           if (m === 'silent' && !(a && a.status)) blocked[hk] = true;
-          errors.push(names[m] + ': ' + (a && a.status ? 'HTTP ' + a.status : 'немає відповіді (CORS або мережа)'));
+          var errorText = names[m] + ': ' + (a && a.status ? 'HTTP ' + a.status : 'немає відповіді (CORS або мережа)');
+          if (m === 'proxy' && a && typeof a.responseText === 'string' && a.responseText) {
+            errorText += ' — ' + a.responseText.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 140);
+          }
+          errors.push(errorText);
           if (i + 1 < methods.length) attempt(i + 1);
           else reject(new Error(errors.join('; ') + (methods.indexOf('proxy') < 0 && methods.indexOf('native') < 0
             ? '. Браузер блокує запит до сайту: вкажіть проксі (Налаштування → ' + PLUGIN + ' або ?proxy= в URL плагіну)' : '')));
