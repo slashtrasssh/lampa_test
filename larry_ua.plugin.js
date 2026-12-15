@@ -1,5 +1,5 @@
 /*
- * larry_ua — плагін джерел перегляду для Lampa, v0.4.11
+ * larry_ua — плагін джерел перегляду для Lampa, v0.4.12
  * Збірка: uas.crypto.js + uaserials.source.js + uaflix.source.js + zetvideo.extractor.js + ashdi.extractor.js + larry_ui.js (інтерфейс, реєстр джерел).
  * Джерела: UAserials, UAflix (плеєри: ZetVideo, Ashdi, Tortuga).
  * Підключення: Налаштування -> Розширення -> додати плагін за URL цього файлу (це єдиний файл, який потрібен Lampa).
@@ -921,7 +921,7 @@ var H0 = [
 /* ====================== larry_ua: мережа, джерела, інтерфейс ====================== */
 (function () {
   'use strict';
-  var PLUGIN = 'larry_ua', VERSION = '0.4.11';
+  var PLUGIN = 'larry_ua', VERSION = '0.4.12';
   if (window.larry_ua_plugin_loaded) return;
   window.larry_ua_plugin_loaded = true;
   console.log('[' + PLUGIN + '] v' + VERSION + ' завантажено');
@@ -958,14 +958,32 @@ var H0 = [
     return /^https?:\/\//i.test(h) ? h : defaultHost(id);
   }
   function originOf(u) { return String(u).replace(/^(https?:\/\/[^\/]+).*/, '$1'); }
-  // Пріоритет: поле в налаштуваннях -> параметри URL плагіну (…/larry_ua.plugin.js?proxy=https://x&key=ТОКЕН)
+  // Пріоритет: поле в налаштуваннях -> параметри URL плагіну -> Cloudflare Worker за замовчуванням.
   function proxify(url) {
     var p = String(store('proxy', '') || '').trim();
-    if (p) return p.indexOf('{url}') > -1 ? p.replace('{url}', encodeURIComponent(url)) : p + encodeURIComponent(url);
-    var base = scriptParam('proxy') || 'https://lampa-proxy.trashslashtrash.workers.dev/?url={url}';
+    var base = p || scriptParam('proxy') || 'https://lampa-proxy.trashslashtrash.workers.dev';
     if (!base) return null;
-    var key = scriptParam('key'), b = base.replace(/\/+$/, ''), sep = /^https?:\/\/[^\/]+$/.test(b) ? '/?' : '?';
-    return b + sep + (key ? 'key=' + encodeURIComponent(key) + '&' : '') + 'url=' + encodeURIComponent(url);
+
+    var key = scriptParam('key');
+    var encodedUrl = encodeURIComponent(url);
+
+    // Якщо вказаний шаблон із {url}, підставляємо адресу замість маркера.
+    if (base.indexOf('{url}') > -1) {
+      base = base.replace('{url}', encodedUrl);
+      if (key) {
+        var hashPos = base.indexOf('#');
+        var tail = hashPos > -1 ? base.slice(hashPos) : '';
+        var head = hashPos > -1 ? base.slice(0, hashPos) : base;
+        head += (head.indexOf('?') > -1 ? '&' : '?') + 'key=' + encodeURIComponent(key);
+        return head + tail;
+      }
+      return base;
+    }
+
+    // Якщо передано лише адресу проксі, формуємо ?url= самостійно.
+    var b = base.replace(/\/+$/, '');
+    var sep = /^https?:\/\/[^\/]+$/i.test(b) ? '/?' : (b.indexOf('?') > -1 ? '&' : '?');
+    return b + sep + (key ? 'key=' + encodeURIComponent(key) + '&' : '') + 'url=' + encodedUrl;
   }
   function androidApp() {
     try { return typeof window.AndroidJS !== 'undefined' || !!(Lampa.Platform && Lampa.Platform.is && Lampa.Platform.is('android')); }
@@ -1123,25 +1141,31 @@ var H0 = [
             if (!expectSerial || cached.data.type === 'serial') return Promise.resolve(cached.data);
           }
 
-          return request(playerUrl, U.TORTUGA_REFERER).then(function (h) {
-            var playerHtml = String(h || '');
+          function recordTortugaFailure(html, error, via) {
+            var playerHtml = String(html || '');
+            var titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(playerHtml);
+            attempts.push({
+              url: playerUrl,
+              via: via,
+              htmlLength: playerHtml.length,
+              pageTitle: titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').trim().slice(0, 100) : '',
+              hasFileField: /\bfile\s*:/i.test(playerHtml),
+              hasEncodedFile: /\bfile\s*:\s*["'][A-Za-z0-9+/=]{20,}["']/i.test(playerHtml),
+              serverHint: /nginx|403 Forbidden|Access denied|Cloudflare|Just a moment/i.test(playerHtml)
+                ? (/(nginx|403 Forbidden|Access denied|Cloudflare|Just a moment)/i.exec(playerHtml) || [])[0] : '',
+              error: error && error.message ? error.message : String(error)
+            });
+          }
+
+          function parseTortugaResponse(html, via) {
+            var playerHtml = String(html || '');
             var data;
             try {
               data = U.resolveTortuga(playerUrl, playerHtml);
               if (expectSerial && data.type !== 'serial') throw new Error('TORTUGA_RESPONSE_IS_NOT_SERIAL');
             } catch (e) {
-              var titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(playerHtml);
-              attempts.push({
-                url: playerUrl,
-                htmlLength: playerHtml.length,
-                pageTitle: titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').trim().slice(0, 100) : '',
-                hasFileField: /\bfile\s*:/i.test(playerHtml),
-                hasEncodedFile: /\bfile\s*:\s*["'][A-Za-z0-9+/=]{20,}["']/i.test(playerHtml),
-                serverHint: /nginx|403 Forbidden|Access denied|Cloudflare|Just a moment/i.test(playerHtml)
-                  ? (/(nginx|403 Forbidden|Access denied|Cloudflare|Just a moment)/i.exec(playerHtml) || [])[0] : '',
-                error: e && e.message ? e.message : String(e)
-              });
-              return attemptPlayer(index + 1);
+              recordTortugaFailure(playerHtml, e, via);
+              return null;
             }
 
             var entry = {
@@ -1153,17 +1177,39 @@ var H0 = [
             debug.tortuga = {
               requestedUrl: usableTabs[0].url,
               resolvedUrl: playerUrl,
+              resolvedVia: via,
               expectedType: expectSerial ? 'serial' : 'movie',
               actualType: data.type,
               attempts: attempts
             };
             return data;
+          }
+
+          function tryTortugaProxy() {
+            if (!proxify(playerUrl)) return attemptPlayer(index + 1);
+            return request(playerUrl, { referer: U.TORTUGA_REFERER, via: 'proxy' }).then(function (h) {
+              return parseTortugaResponse(h, 'proxy') || attemptPlayer(index + 1);
+            }, function (e) {
+              attempts.push({
+                url: playerUrl,
+                via: 'proxy',
+                error: e && e.message ? e.message : String(e)
+              });
+              return attemptPlayer(index + 1);
+            });
+          }
+
+          // Важливо: HTTP 200 ще не означає, що прийшла сторінка плеєра.
+          // Якщо прямий запит повернув HTML-заглушку/404, повторюємо через проксі.
+          return request(playerUrl, U.TORTUGA_REFERER).then(function (h) {
+            return parseTortugaResponse(h, 'direct') || tryTortugaProxy();
           }, function (e) {
             attempts.push({
               url: playerUrl,
+              via: 'direct',
               error: e && e.message ? e.message : String(e)
             });
-            return attemptPlayer(index + 1);
+            return tryTortugaProxy();
           });
         }
 
