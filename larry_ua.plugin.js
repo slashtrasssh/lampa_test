@@ -403,13 +403,22 @@ var H0 = [
     return text ? String(text).replace(SIGNED_G, function (m, h) { return fbu[h] || m; }) : text;
   }
 
-  function parseTortugaConfig(html) {
-    var i = html.indexOf('new TortugaCore(');
-    if (i < 0) return null;
-    var blk = html.slice(i, html.indexOf('});', i)), f = {}, m, re = /(\w+):\s*"([^"]*)"/g;
-    while ((m = re.exec(blk))) f[m[1]] = tdec(m[2]);
-    return f;
+ if (end < 0) return null;
+
+  var blk = html.slice(brace, end), f = {}, m;
+  var re = /(?:["']?(\w+)["']?)\s*:\s*(["'])([\s\S]*?)\2/g;
+
+  while ((m = re.exec(blk))) {
+    var value = m[3]
+      .replace(/\\([\\"'`])/g, '$1')
+      .replace(/\\n/g, '\n')
+      .replace(/\\r/g, '\r');
+
+    f[m[1]] = tdec(value);
   }
+
+  return f.file ? f : null;
+}
 
   // "[Українські]https://…vtt,[English]https://…" -> [{label,url}]
   function parseSubs(str) {
@@ -856,7 +865,7 @@ var H0 = [
 /* ====================== larry_ua: мережа, джерела, інтерфейс ====================== */
 (function () {
   'use strict';
-  var PLUGIN = 'larry_ua', VERSION = '0.4.4';
+  var PLUGIN = 'larry_ua', VERSION = '0.4.5';
   if (window.larry_ua_plugin_loaded) return;
   window.larry_ua_plugin_loaded = true;
   console.log('[' + PLUGIN + '] v' + VERSION + ' завантажено');
@@ -1588,7 +1597,7 @@ var H0 = [
     }
 
     function load() {
-      var token = ++state.token, src = sourceById(state.source), manual = object.clarification && object.search ? String(object.search) : '';
+     var token = ++state.token, src = sourceById(isTv ? state.source : 'uaflix'), manual = object.clarification && object.search ? String(object.search) : '';
       loader(true); clear(); state.data = null;
       src.search(movie, manual, { tv: isTv }).then(function (list) {
         if (token !== state.token) return;
