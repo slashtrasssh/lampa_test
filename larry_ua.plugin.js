@@ -1,5 +1,5 @@
 /*
- * larry_ua — плагін джерел перегляду для Lampa, v0.4.10
+ * larry_ua — плагін джерел перегляду для Lampa, v0.4.11
  * Збірка: uas.crypto.js + uaserials.source.js + uaflix.source.js + zetvideo.extractor.js + ashdi.extractor.js + larry_ui.js (інтерфейс, реєстр джерел).
  * Джерела: UAserials, UAflix (плеєри: ZetVideo, Ashdi, Tortuga).
  * Підключення: Налаштування -> Розширення -> додати плагін за URL цього файлу (це єдиний файл, який потрібен Lampa).
@@ -331,9 +331,28 @@ var H0 = [
   function parseTabs(txt) {
     var arr;
     try { arr = JSON.parse(txt); } catch (e) { arr = JSON.parse(txt.replace(/\\\\/g, '')); }
-    return arr.filter(function (t) { return !/трейлер|trailer/i.test(t.tabName || ''); })
-      .map(function (t) { return { name: t.tabName, url: String(t.url || '').replace('/usp/', '/vod/') }; })
-      .filter(function (t) { return t.url; });
+    var out = [];
+
+    (Array.isArray(arr) ? arr : []).forEach(function (t) {
+      if (/трейлер|trailer/i.test(t.tabName || '')) return;
+
+      function add(name, url) {
+        url = String(url || '').trim().replace('/usp/', '/vod/');
+        if (url) out.push({ name: name || t.tabName || 'Плеєр', url: url });
+      }
+
+      add(t.tabName, t.url);
+      (Array.isArray(t.episodes) ? t.episodes : []).forEach(function (episode) {
+        if (episode) add(episode.title || t.tabName, episode.url);
+      });
+    });
+
+    var seen = {};
+    return out.filter(function (tab) {
+      if (seen[tab.url]) return false;
+      seen[tab.url] = 1;
+      return true;
+    });
   }
 
    // Повертає [{name, url}], пропускає трейлери.
@@ -902,7 +921,7 @@ var H0 = [
 /* ====================== larry_ua: мережа, джерела, інтерфейс ====================== */
 (function () {
   'use strict';
-  var PLUGIN = 'larry_ua', VERSION = '0.4.10';
+  var PLUGIN = 'larry_ua', VERSION = '0.4.11';
   if (window.larry_ua_plugin_loaded) return;
   window.larry_ua_plugin_loaded = true;
   console.log('[' + PLUGIN + '] v' + VERSION + ' завантажено');
@@ -1062,35 +1081,98 @@ var H0 = [
         return U.getTabs(html);
       }).then(function (tabs) {
         if (!tabs.length) throw new Error('на сторінці немає плеєра');
-        var tab = tabs[0];
-        if (!U.isTortuga(tab.url)) throw new Error('плеєр «' + tab.name + '» (' + hostOf(tab.url) + ') ще не підтримується');
-        var hit = cache[tab.url];
-        if (hit && hit.exp > Date.now() + 60000) return hit.data;
-        return request(tab.url, U.TORTUGA_REFERER).then(function (h) {
-          var data;
-          try {
-            data = U.resolveTortuga(tab.url, h);
-          } catch (e) {
-            var playerHtml = String(h || '');
-            var titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(playerHtml);
-            debug.tortuga = {
-              playerHost: hostOf(tab.url),
-              playerPath: String(tab.url).replace(/^https?:\/\/[^/]+/i, '').split('?')[0],
-              htmlLength: playerHtml.length,
-              pageTitle: titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').trim().slice(0, 100) : '',
-              hasTortugaCore: /TortugaCore/i.test(playerHtml),
-              hasFileField: /\bfile\s*:/i.test(playerHtml),
-              hasEncodedFile: /\bfile\s*:\s*["'][A-Za-z0-9+/=]{20,}["']/i.test(playerHtml),
-              hasFbuField: /\bfbu\s*:/i.test(playerHtml),
-              serverHint: /nginx|403 Forbidden|Access denied|Cloudflare|Just a moment/i.test(playerHtml)
-                ? (/(nginx|403 Forbidden|Access denied|Cloudflare|Just a moment)/i.exec(playerHtml) || [])[0] : ''
-            };
-            throw e;
+        var usableTabs = tabs.filter(function (tab) { return U.isTortuga(tab.url); });
+        if (!usableTabs.length) throw new Error('не знайдено підтримуваного плеєра Tortuga');
+
+        var expectSerial = !!(ctx && ctx.tv) || usableTabs.some(function (tab) { return /\/embed\//i.test(tab.url); });
+        var candidates = [], candidateSeen = {};
+        function addCandidate(url) {
+          if (url && !candidateSeen[url]) { candidateSeen[url] = 1; candidates.push(url); }
+        }
+
+        usableTabs.forEach(function (tab) {
+          addCandidate(tab.url);
+
+          // Старі посилання серіалів /embed/{id} інколи повертають 404.
+          // Перевіряємо актуальні маршрути Tortuga на обох підтримуваних доменах.
+          var m = /^(https?:\/\/)([^/]+)\/embed\/([A-Za-z0-9_-]+)\/?$/i.exec(tab.url);
+          if (m) {
+            var otherHost = /tortuga\.tw$/i.test(m[2]) ? 'tortuga.wtf' : 'tortuga.tw';
+            [m[2], otherHost].forEach(function (host) {
+              addCandidate(m[1] + host + '/usp/' + m[3]);
+              addCandidate(m[1] + host + '/vod/' + m[3]);
+              addCandidate(m[1] + host + '/embed/' + m[3]);
+            });
           }
-          // відкриті /hls/ URL не протухають; підписані діють до data.expires
-          cache[tab.url] = { exp: data.signed && data.expires ? data.expires : Date.now() + 6 * 3600 * 1000, data: data };
-          return data;
         });
+
+        var attempts = [];
+        function attemptPlayer(index) {
+          if (index >= candidates.length) {
+            debug.tortuga = {
+              requestedUrl: usableTabs[0].url,
+              expectedType: expectSerial ? 'serial' : 'movie',
+              attempts: attempts
+            };
+            return Promise.reject(new Error('NO_TORTUGA_CONFIG'));
+          }
+
+          var playerUrl = candidates[index];
+          var cached = cache[playerUrl];
+          if (cached && cached.exp > Date.now() + 60000) {
+            if (!expectSerial || cached.data.type === 'serial') return Promise.resolve(cached.data);
+          }
+
+          return request(playerUrl, U.TORTUGA_REFERER).then(function (h) {
+            var playerHtml = String(h || '');
+            var data;
+            try {
+              data = U.resolveTortuga(playerUrl, playerHtml);
+              if (expectSerial && data.type !== 'serial') throw new Error('TORTUGA_RESPONSE_IS_NOT_SERIAL');
+            } catch (e) {
+              var titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(playerHtml);
+              attempts.push({
+                url: playerUrl,
+                htmlLength: playerHtml.length,
+                pageTitle: titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').trim().slice(0, 100) : '',
+                hasFileField: /\bfile\s*:/i.test(playerHtml),
+                hasEncodedFile: /\bfile\s*:\s*["'][A-Za-z0-9+/=]{20,}["']/i.test(playerHtml),
+                serverHint: /nginx|403 Forbidden|Access denied|Cloudflare|Just a moment/i.test(playerHtml)
+                  ? (/(nginx|403 Forbidden|Access denied|Cloudflare|Just a moment)/i.exec(playerHtml) || [])[0] : '',
+                error: e && e.message ? e.message : String(e)
+              });
+              return attemptPlayer(index + 1);
+            }
+
+            var entry = {
+              exp: data.signed && data.expires ? data.expires : Date.now() + 6 * 3600 * 1000,
+              data: data
+            };
+            cache[playerUrl] = entry;
+            cache[usableTabs[0].url] = entry;
+            debug.tortuga = {
+              requestedUrl: usableTabs[0].url,
+              resolvedUrl: playerUrl,
+              expectedType: expectSerial ? 'serial' : 'movie',
+              actualType: data.type,
+              attempts: attempts
+            };
+            return data;
+          }, function (e) {
+            attempts.push({
+              url: playerUrl,
+              error: e && e.message ? e.message : String(e)
+            });
+            return attemptPlayer(index + 1);
+          });
+        }
+
+        var firstCached = cache[usableTabs[0].url];
+        if (firstCached && firstCached.exp > Date.now() + 60000 &&
+            (!expectSerial || firstCached.data.type === 'serial')) {
+          return Promise.resolve(firstCached.data);
+        }
+        return attemptPlayer(0);
       });
     }
   });
