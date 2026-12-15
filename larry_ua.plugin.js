@@ -336,18 +336,45 @@ var H0 = [
       .filter(function (t) { return t.url; });
   }
 
-  // повертає [{name, url}] без вкладок «Трейлер»; опрацьовує всі теги data-tag1, data-tag2, …
+   // Повертає [{name, url}], пропускає трейлери.
+  // Підтримує data-tag1, data-tag2 тощо, одинарні та подвійні лапки.
   function getTabs(pageHtml) {
-    var tags = [], re = /data-tag\d+='(\{[^']+\})'/g, m;
-    while ((m = re.exec(pageHtml))) tags.push(m[1]);
-    if (!tags.length) return Promise.reject(new Error('NO_PLAYER'));
-    return Promise.all(tags.map(function (t) { return decryptTag(t).then(parseTabs); })).then(function (lists) {
+    var tags = [], re = /data-tag\d+\s*=\s*(["'])([\s\S]*?)\1/gi, m;
+
+    function decodeAttr(s) {
+      return String(s)
+        .replace(/&quot;|&#34;|&#x22;/gi, '"')
+        .replace(/&#39;|&#x27;/gi, "'")
+        .replace(/&amp;/gi, '&');
+    }
+
+    while ((m = re.exec(pageHtml))) {
+      var tag = decodeAttr(m[2]).trim();
+      if (tag.charAt(0) === '{') tags.push(tag);
+    }
+
+    if (!tags.length) {
+      return Promise.reject(new Error('NO_PLAYER'));
+    }
+
+    return Promise.all(tags.map(function (tag) {
+      return decryptTag(tag).then(parseTabs);
+    })).then(function (lists) {
       var out = [], seen = {};
-      lists.forEach(function (l) { l.forEach(function (t) { if (!seen[t.url]) { seen[t.url] = 1; out.push(t); } }); });
+
+      lists.forEach(function (list) {
+        list.forEach(function (tab) {
+          if (!seen[tab.url]) {
+            seen[tab.url] = 1;
+            out.push(tab);
+          }
+        });
+      });
+
       return out;
     });
   }
-
+  
   /* ---------- шар 2: поля TortugaCore ---------- */
   // значення з суфіксом «==»: base64, перший байт = ключ, XOR із (k + 7*j + 13) mod 256
   function tdec(s) {
